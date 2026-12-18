@@ -104,6 +104,7 @@ var XLSX={};function make_xlsx_lib(a){a.version="0.18.5",a.style_version="1.2.0"
                 <button class="btn btn-outline" onclick="lockScreen()">🔒 锁定</button>
             </div>
         </div>
+        <dialog id="qBox" class="qbox"><button style="float:right" onclick="this.closest('dialog').close()">关闭</button><div id="qBody"></div></dialog>
         <div id="listView">
             <div class="toolbar">
                 <input type="text" id="searchInput" placeholder="🔍 搜索关键词，或直接说人话再点 AI搜索（如：去年迪拜客户的铣刀）" oninput="onSearchInput()" onkeydown="if(event.key==='Enter'){runAiSearch();}" style="min-width:300px;">
@@ -116,6 +117,7 @@ var XLSX={};function make_xlsx_lib(a){a.version="0.18.5",a.style_version="1.2.0"
                 </select>
                 <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="showDeletedCheckbox" onchange="renderList()" style="width:auto;"> 显示已删除</label>
                 <div style="flex:1;"></div>
+                <button class="btn btn-outline" id="priceLibraryHome" onclick="V4.home()">供应商价库</button>
                 <button class="btn btn-outline" onclick="openPriceHistoryModal()">📊 历史报价查询</button>
                 <button class="btn btn-primary" onclick="openAiRfqModal()">🤖 AI询价助手</button>
                 <button class="btn btn-primary" onclick="openQuoteDetail(null)">➕ 新建报价单</button>
@@ -217,7 +219,7 @@ dialog.qbox{margin:auto;width:min(1150px,96vw);max-height:94vh;overflow:auto}
 </details><button onclick="Q.preview()">预览 Excel</button>
 <span id="qCount"></span>
 </div>
-<dialog id="qBox" class="qbox"><button style="float:right" onclick="this.closest('dialog').close()">关闭</button><div id="qBody"></div></dialog>
+
 <div style="overflow:auto">
                     <table class="items-table" id="itemsTable">
                         <thead id="itemsTableHead"></thead>
@@ -1504,7 +1506,7 @@ const table=(heads,body)=>'<div style="overflow:auto;max-height:58vh"><table><th
 function dl(name,data){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
 function xls(name,data){let w=XLSX.utils.book_new(),s=XLSX.utils.aoa_to_sheet(data);s['!cols']=data[0].map(()=>({wch:23}));XLSX.utils.book_append_sheet(w,s,'明细');XLSX.writeFile(w,name+'.xlsx')}
 let lib=[],prefs={},audit={},rev='',base='',loaded=false;
-const namespace='sunlit-price4',prices=()=>lib.filter(v=>v.series===currentSeries),identity=['name','spec','code','material','hardness','coating','flutes','moq','maxQty','custom'],key=i=>JSON.stringify(identity.map(k=>norm(i[k]))),scope=v=>[norm(v.vendor),v.series,norm(v.scope)].join('|');
+const namespace='sunlit-price4',prices=(series=currentSeries)=>lib.filter(v=>v.series===series),identity=['name','spec','code','material','hardness','coating','flutes','moq','maxQty','custom'],key=i=>JSON.stringify(identity.map(k=>norm(i[k]))),scope=v=>[norm(v.vendor),v.series,norm(v.scope)].join('|');
 function db(mode,run){return new Promise((yes,no)=>{let req=indexedDB.open(namespace,1);req.onupgradeneeded=()=>req.result.createObjectStore('state');req.onerror=()=>no(req.error);req.onsuccess=()=>{let d=req.result,t=d.transaction('state',mode),result=run(t.objectStore('state'));t.oncomplete=()=>{d.close();yes(result.result)};t.onabort=()=>no(t.error)}})}
 function snapshot(){return {schema:4,lib,prefs,audit}}
 function restore(x){lib=x.lib;prefs=x.prefs||{};audit=x.audit||{}}
@@ -1524,8 +1526,8 @@ function active(list=prices(),at=day()){
 }
 function current(it,all){let m=it.match;if(!m)return;return all.find(x=>scope(x.v)===m.group&&x.k===m.key)}
 function latest(x){return {vendor:x.v.vendor,scope:x.v.scope,group:scope(x.v),key:x.k,id:x.id,since:x.v.since,tax:x.v.tax,file:x.v.file,row:x.i.row}}
-function settings(){
- return '<div class="priceSettings"><label>更新范围名称 <input id="scope4" placeholder="例如 HRC65 平底铣刀"></label> <select id="full4"><option value="">请选择更新方式</option><option value="part">部分更新</option><option value="all">整表替换</option></select> <label>核价周期（天）<input id="days4" type="number" min="0" max="3650" value="'+(p()?90:currentSeries==='塑料切粒刀'?60:15)+'"></label> 0 表示逐次核价。<br>同一供应商、系列和范围名称才会替换。部分更新按产品、编码、规格、材质、硬度、涂层、刃数、数量档与定制标识匹配。只导入最终人民币单价。</div>'
+function settings(series=currentSeries){
+ return '<div class="priceSettings"><label>更新范围名称 <input id="scope4" placeholder="例如 HRC65 平底铣刀"></label> <select id="full4"><option value="">请选择更新方式</option><option value="part">部分更新</option><option value="all">整表替换</option></select> <label>核价周期（天）<input id="days4" type="number" min="0" max="3650" value="'+(series==='微型磁力泵'?90:series==='塑料切粒刀'?60:15)+'"></label> 0 表示逐次核价。<br>同一供应商、系列和范围名称才会替换。部分更新按产品、编码、规格、材质、硬度、涂层、刃数、数量档与定制标识匹配。只导入最终人民币单价。</div>'
 }
 async function importV(v){
  await ready();
@@ -1534,10 +1536,10 @@ async function importV(v){
  Object.assign(v,{scope:name,period,full:$('full4').value==='all',created:new Date().toISOString(),id:uid()});
  let keys=new Set();
  for(let i of v.data){if(['否','0','no','标准'].includes(norm(i.custom)))i.custom='';if(keys.has(key(i)))throw Error('重复规格或数量档，请先核对第 '+i.row+' 行');keys.add(key(i));if(i.maxQty&&(!plus(i.maxQty)||+i.maxQty<+i.moq))throw Error('数量上限错误，第 '+i.row+' 行')}
- let same=prices().filter(u=>scope(u)===scope(v)),old=active(same,v.since);
+ let same=prices(v.series).filter(u=>scope(u)===scope(v)),old=active(same,v.since);
  if(same.some(u=>u.since===v.since&&JSON.stringify(u.data)===JSON.stringify(v.data)&&u.full===v.full))throw Error('该版本已存在');
  let drop=old.filter(x=>!keys.has(x.k)).length;
- if(!confirm(v.vendor+' / '+name+' · '+v.since+' 生效 · '+v.tax+'\n新表 '+v.data.length+' 行，原范围 '+old.length+' 行。'+(v.full?'整表替换，原表独有的 '+drop+' 行停止使用。':'部分更新，保留 '+drop+' 行。')+'\n确认入库？'))return;
+ if(!confirm(v.series+' · '+v.vendor+' / '+name+' · '+v.since+' 生效 · '+v.tax+'\n新表 '+v.data.length+' 行，原范围 '+old.length+' 行。'+(v.full?'整表替换，原表独有的 '+drop+' 行停止使用。':'部分更新，保留 '+drop+' 行。')+'\n确认入库？'))return;
  lib.push(v);await persist();compare(v.id)
 }
 function changes(v){
@@ -1547,27 +1549,32 @@ function changes(v){
 }
 function compare(id){
  let v=lib.find(u=>u.id===id),a=changes(v);
- modal('<h3>'+E(v.vendor+' · '+v.scope)+'　'+E(v.since)+'</h3>变化 '+a.length+' 项　<button id="impact4">查看当前受影响报价及订单</button><button id="saveDiff">导出差异</button>'+table(['品名','规格','涂层','原成本','新成本','变化'],a));$('impact4').onclick=impact;$('saveDiff').onclick=()=>xls('价格差异',[['品名','规格','涂层','原成本','新成本','变化'],...a])
+ modal('<h3>'+E(v.series+' · '+v.vendor+' · '+v.scope)+'　'+E(v.since)+'</h3><button id="returnManage4">返回价库</button> 变化 '+a.length+' 项　<button id="impact4">查看当前受影响报价及订单</button><button id="saveDiff">导出差异</button>'+table(['品名','规格','涂层','原成本','新成本','变化'],a));$('returnManage4').onclick=()=>manage(v.series).catch(e=>alert(e.message));$('impact4').onclick=impact;$('saveDiff').onclick=()=>xls('价格差异',[['品名','规格','涂层','原成本','新成本','变化'],...a])
 }
 function validBackup(x){return x?.schema===4&&Array.isArray(x.lib)&&x.lib.every(v=>typeof v.since==='string'&&typeof v.created==='string'&&v.id&&Array.isArray(v.data)&&v.data.every(i=>i.row&&plus(i.cost)))}
-async function cloud(action){
+async function cloud(action,series){
  let url=WORKER_URL+'/price4',send=action==='push';
  if(send&&!confirm('上传全部本机 V4 价格到独立云库？仅限同一业务主体已授权的数据。'))return;
  let res=await fetch(url,{headers:auth(),method:send?'PUT':'GET',body:send?JSON.stringify({revision:rev,data:snapshot()}):undefined});
  if(res.status===413)throw Error('当前云库容量限制为 1.8 MB，请先备份本机数据');if(!res.ok)throw Error(res.status===409?'已有不同云端版本，请先备份并核对，不会覆盖':'云端未配置或未连接，保留本机数据');
  let x=await res.json();if(!x.revision)throw Error('云库尚无版本或为离线演示');
  if(!send){if(!validBackup(x.data))throw Error('云端数据无效');if(!confirm('用云端版本替换本机价库？将先导出当前副本。'))return;dl('价库切换前.json',snapshot());restore(x.data)}
- rev=x.revision;await persist();await manage()
+ rev=x.revision;await persist();await manage(series)
 }
-async function manage(){
- await ready();let a=active(),v=prices().slice().reverse();
- modal('<h3>价格版本 · '+E(currentSeries)+'</h3>本机 '+lib.length+' 份 · 云端手动同步，未配置时仅本机保存。旧版价库保留在原库，请用标准最终价重新导入。<br><button id="new4">导入标准 Excel</button><button id="compare4">涨价影响</button><button id="back4">备份全部价库</button><button id="up4">上传云库</button><button id="down4">取回云库</button>恢复备份 <input type=file id="restore4" accept=".json"><br>优先供应商（本产品系列）<select id="pref4"><option value="">未指定</option>'+[...new Set(v.map(x=>x.vendor))].map(s=>'<option>'+E(s)+'</option>').join('')+'</select><p>同日生效时以后导入的版本为准。过期后不恢复更早的价格。</p><table><tr><th>版本 / 范围</th><th>来源</th><th>有效期</th><th>当前状态</th><th>操作</th></tr>'+v.map((x,j)=>{
+function home(){
+ modal('<h3>供应商价库</h3><p>请选择要管理价格的产品系列：</p><div style="display:flex;flex-wrap:wrap;gap:10px">'+Object.keys(SERIES_CONFIG).map((series,i)=>'<button class="btn btn-outline" data-price-series="'+i+'">'+E(series)+'</button>').join('')+'</div>');
+ $('qBody').querySelectorAll('[data-price-series]').forEach(b=>b.onclick=()=>manage(Object.keys(SERIES_CONFIG)[+b.dataset.priceSeries]).catch(e=>alert(e.message)))
+}
+async function manage(series=currentSeries){
+ if(!Object.hasOwn(SERIES_CONFIG,series))return home();
+ await ready();let v=prices(series).slice().reverse(),a=active(v);
+ modal('<h3>价格版本 · '+E(series)+'</h3><button id="changePriceSeries4">切换价库系列</button> 本机 '+lib.length+' 份 · 云端手动同步，未配置时仅本机保存。旧版价库保留在原库，请用标准最终价重新导入。<br><button id="new4">导入标准 Excel</button><button id="compare4">涨价影响</button><button id="back4">备份全部价库</button><button id="up4">上传云库</button><button id="down4">取回云库</button>恢复备份 <input type=file id="restore4" accept=".json"><br>优先供应商（本产品系列）<select id="pref4"><option value="">未指定</option>'+[...new Set(v.map(x=>x.vendor))].map(s=>'<option>'+E(s)+'</option>').join('')+'</select><p>同日生效时以后导入的版本为准。过期后不恢复更早的价格。</p><table><tr><th>版本 / 范围</th><th>来源</th><th>有效期</th><th>当前状态</th><th>操作</th></tr>'+v.map((x,j)=>{
  let g=a.filter(y=>y.v.id===x.id);return '<tr><td>'+E(x.vendor+' · '+x.scope+' / '+(x.full?'整表':'部分')+' #'+(v.length-j))+'</td><td>'+E(x.file+' · '+x.tax)+'</td><td>'+E(x.since+' ~ '+(x.until||'未定'))+'</td><td>'+E(x.since>day()?'未生效':!g.length?'已替代':['有效','待核价','已过期'].map(k=>k+g.filter(y=>y.status===k).length).join(' ')+' 已替代'+(x.data.length-g.length))+'</td><td><button data-d="'+j+'">差异</button><button data-h="'+j+'">明细</button></td></tr>'
  }).join('')+'</table>');
- $('pref4').value=prefs[currentSeries]||'';$('pref4').onchange=async()=>{prefs[currentSeries]=$('pref4').value;await persist()};
- $('new4').onclick=()=>Q.catalog();$('compare4').onclick=impact;$('back4').onclick=()=>dl('价格库_'+day()+'.json',snapshot());
- $('up4').onclick=()=>cloud('push').catch(e=>alert(e.message));$('down4').onclick=()=>cloud('get').catch(e=>alert(e.message));
- $('restore4').onchange=async()=>{try{let x=JSON.parse(await $('restore4').files[0].text());if(!validBackup(x))throw Error('备份无效');if(confirm('替换全部本机价格版本？将先导出当前副本。')){dl('恢复前.json',snapshot());restore(x);rev='';await persist();manage()}}catch(e){alert(e.message)}};
+ $('changePriceSeries4').onclick=home;$('pref4').value=prefs[series]||'';$('pref4').onchange=async()=>{prefs[series]=$('pref4').value;await persist()};
+ $('new4').onclick=()=>Q.catalog(series);$('compare4').onclick=impact;$('back4').onclick=()=>dl('价格库_'+day()+'.json',snapshot());
+ $('up4').onclick=()=>cloud('push',series).catch(e=>alert(e.message));$('down4').onclick=()=>cloud('get',series).catch(e=>alert(e.message));
+ $('restore4').onchange=async()=>{try{let x=JSON.parse(await $('restore4').files[0].text());if(!validBackup(x))throw Error('备份无效');if(confirm('替换全部本机价格版本？将先导出当前副本。')){dl('恢复前.json',snapshot());restore(x);rev='';await persist();manage(series)}}catch(e){alert(e.message)}};
  document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>compare(v[b.dataset.d].id));
  document.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{let u=v[b.dataset.h];modal('<h3>'+E(u.vendor+' '+u.scope+' '+u.since)+'</h3>'+table(['品名','规格','材质','硬度','涂层','刃数','单价','核价记录'],u.data.map(i=>[i.name,i.spec,i.material,i.hardness,i.coating,i.flutes,i.cost,(audit[u.id+'/'+i.row]?.log||[]).join(' / ')])))})
 }
@@ -1769,7 +1776,7 @@ function fillCosts(){
  $('apply4').onclick=()=>{for(let [no,cost] of a){let t=r[no-1];put(t,'cost',cost);field(t,'cost').dispatchEvent(new Event('input',{bubbles:true}));t.source='手工回价 '+day()}$('qBox').close();Q.report()}
  }
 }
-return {fillCosts,init,load,meta,extra,settings,manage,match,rfq,guard,check,revision,history,stage,report,importV,pumpOut,schemes,syncSeries,ai,impact}
+return {fillCosts,init,load,meta,extra,settings,home,manage,match,rfq,guard,check,revision,history,stage,report,importV,pumpOut,schemes,syncSeries,ai,impact}
 })();
 
 const Pump=(()=>{
@@ -2092,8 +2099,9 @@ async function preview(){
 function store(mode,run){
  return new Promise((resolve,reject)=>{let req=indexedDB.open('sunlitQuotePrice3',1);req.onupgradeneeded=()=>req.result.createObjectStore('versions',{autoIncrement:true});req.onerror=()=>reject(req.error);req.onsuccess=()=>{let db=req.result,t=db.transaction('versions',mode);let result=run(t.objectStore('versions'));t.oncomplete=()=>{resolve(result.result);db.close()};t.onabort=()=>reject(t.error)}})
 }
-async function catalog(r){
- box('<h3>供应商价库 · '+currentSeries+'</h3>请保留原表，只导入单一范围的最终采购单价。<details id="uploadQ"><summary>导入新版价格表</summary>'+V4.settings()+'供应商 <input id="vendor"> 生效 <input type=date id="since" value="'+getToday()+'"> 截止 <input type=date id="until"> <select id="tax"><option>税况待核</option><option>含税</option><option>未税</option></select><br><input type=file id="qFile" accept=".xlsx,.xls,.csv"><div id="vPanel"></div>查看工作表 <select id="qSheet"></select> 表头行 <input id="headQ" type=number min=1 value=1><div id="rawQ"></div><div style="display:flex;flex-wrap:wrap;gap:8px" id="mapping"></div><div id="sampleQ"></div></details>');$('uploadQ').open=true;
+async function catalog(series=currentSeries){
+ if(!Object.hasOwn(SERIES_CONFIG,series))return V4.home();
+ box('<h3>供应商价库 · '+E(series)+'</h3><button id="backPrice4">返回价库</button> 请保留原表，只导入单一范围的最终采购单价。<details id="uploadQ"><summary>导入新版价格表</summary>'+V4.settings(series)+'供应商 <input id="vendor"> 生效 <input type=date id="since" value="'+getToday()+'"> 截止 <input type=date id="until"> <select id="tax"><option>税况待核</option><option>含税</option><option>未税</option></select><br><input type=file id="qFile" accept=".xlsx,.xls,.csv"><div id="vPanel"></div>查看工作表 <select id="qSheet"></select> 表头行 <input id="headQ" type=number min=1 value=1><div id="rawQ"></div><div style="display:flex;flex-wrap:wrap;gap:8px" id="mapping"></div><div id="sampleQ"></div></details>');$('uploadQ').open=true;$('backPrice4').onclick=()=>V4.manage(series).catch(e=>alert(e.message));
  let fields={hardness:'硬度|硬度等级|hardness',maxQty:'数量上限|最高数量',custom:'定制标记',name:'品名|产品名称|产品品名|商品名称|刀具名称|名称|product|name|型号',spec:'规格|尺寸|规格型号|产品规格|规格尺寸|size|specification|spec',code:'编码|物料号|code',material:'材质|材料|material',coating:'涂层|coating',flutes:'刃数|齿数|flutes',moq:'起订量|moq|最小数量|最低采购数量',cost:'最终采购单价|单价|成本|price|unitprice|含税价|成本价|未税价|不含税价|含税单价|未税单价|不含税单价|人民币单价|销售单价|价格'};
  const canon=x=>String(x||'').toLowerCase().replace(/\s/g,'').replace(/(\d)[x*]/g,'$1×');
  let wb,data,file;
@@ -2152,7 +2160,7 @@ async function catalog(r){
  if(skip&&$('full4').value==='all')return alert('整表替换前请修正跳过行');if(!val('vendor'))return alert('请填写供应商名称');
  if(!val('since')||val('until')&&val('until')<val('since'))return alert('请填写生效日期，截止日期不能早于生效日期');
  if(!confirm('确认人民币价格和数量档正确？将新增 '+list.length+' 行。'))return;
- try{await V4.importV({series:currentSeries,vendor:val('vendor'),since:val('since'),until:val('until'),tax:val('tax'),file,sheet:t.name,data:list})}catch(e){alert('保存失败 '+e.message)}}
+ try{await V4.importV({series,vendor:val('vendor'),since:val('since'),until:val('until'),tax:val('tax'),file,sheet:t.name,data:list})}catch(e){alert('保存失败 '+e.message)}}
  }
  $('mapping').onchange=sample;sample()
  }
