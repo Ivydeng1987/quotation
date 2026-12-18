@@ -1505,11 +1505,11 @@ function modal(s){$('qBody').innerHTML=s;if(!$('qBox').open)$('qBox').showModal(
 const table=(heads,body)=>'<div style="overflow:auto;max-height:58vh"><table><thead><tr>'+heads.map(x=>'<th>'+E(x)+'</th>').join('')+'</tr></thead><tbody>'+body.map(row=>'<tr>'+row.map(v=>'<td>'+E(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 function dl(name,data){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
 function xls(name,data){let w=XLSX.utils.book_new(),s=XLSX.utils.aoa_to_sheet(data);s['!cols']=data[0].map(()=>({wch:23}));XLSX.utils.book_append_sheet(w,s,'明细');XLSX.writeFile(w,name+'.xlsx')}
-let lib=[],prefs={},audit={},rev='',base='',loaded=false;
+let lib=[],prefs={},audit={},archives=[],rev='',base='',loaded=false;
 const namespace='sunlit-price4',prices=(series=currentSeries)=>lib.filter(v=>v.series===series),identity=['name','spec','code','material','hardness','coating','flutes','moq','maxQty','custom'],key=i=>JSON.stringify(identity.map(k=>norm(i[k]))),scope=v=>[norm(v.vendor),v.series,norm(v.scope)].join('|');
 function db(mode,run){return new Promise((yes,no)=>{let req=indexedDB.open(namespace,1);req.onupgradeneeded=()=>req.result.createObjectStore('state');req.onerror=()=>no(req.error);req.onsuccess=()=>{let d=req.result,t=d.transaction('state',mode),result=run(t.objectStore('state'));t.oncomplete=()=>{d.close();yes(result.result)};t.onabort=()=>no(t.error)}})}
-function snapshot(){return {schema:4,lib,prefs,audit}}
-function restore(x){lib=x.lib;prefs=x.prefs||{};audit=x.audit||{}}
+function snapshot(){return {schema:4,lib,prefs,audit,archives}}
+function restore(x){lib=x.lib;prefs=x.prefs||{};audit=x.audit||{};archives=Array.isArray(x.archives)?x.archives:[]}
 async function loadDB(){let x=await db('readonly',s=>s.get('current'));if(x){restore(x);rev=x.rev||'';base=x.base||''}loaded=true}
 async function ready(){await loadDB()}
 async function persist(){let before=base,next=uid(),payload={...snapshot(),rev,base:next};try{await db('readwrite',s=>{let q=s.get('current');q.onsuccess=()=>{if((q.result?.base||'')!==before)s.transaction.abort();else s.put(payload,'current')};return q});base=next}catch(e){loaded=false;await loadDB();throw Error('本机写入失败或其他窗口已更新，请重新打开价库')}}
@@ -1549,9 +1549,9 @@ function changes(v){
 }
 function compare(id){
  let v=lib.find(u=>u.id===id),a=changes(v);
- modal('<h3>'+E(v.series+' · '+v.vendor+' · '+v.scope)+'　'+E(v.since)+'</h3><button id="returnManage4">返回价库</button> 变化 '+a.length+' 项　<button id="impact4">查看当前受影响报价及订单</button><button id="saveDiff">导出差异</button>'+table(['品名','规格','涂层','原成本','新成本','变化'],a));$('returnManage4').onclick=()=>manage(v.series).catch(e=>alert(e.message));$('impact4').onclick=impact;$('saveDiff').onclick=()=>xls('价格差异',[['品名','规格','涂层','原成本','新成本','变化'],...a])
+ modal('<h3>'+E(v.series+' · '+v.vendor+' · '+v.scope)+'　'+E(v.since)+'</h3><button id="returnManage4">返回价库</button> '+(archives.some(x=>scope(x)===scope(v)&&x.created<v.created)?'<p>此范围有早期版本已归档，当前差异仅基于保留在价库中的明细；请参考归档备份核对完整历史。</p>':'')+'变化 '+a.length+' 项　<button id="impact4">查看当前受影响报价及订单</button><button id="saveDiff">导出差异</button>'+table(['品名','规格','涂层','原成本','新成本','变化'],a));$('returnManage4').onclick=()=>manage(v.series).catch(e=>alert(e.message));$('impact4').onclick=impact;$('saveDiff').onclick=()=>xls('价格差异',[['品名','规格','涂层','原成本','新成本','变化'],...a])
 }
-function validBackup(x){return x?.schema===4&&Array.isArray(x.lib)&&x.lib.every(v=>typeof v.since==='string'&&typeof v.created==='string'&&v.id&&Array.isArray(v.data)&&v.data.every(i=>i.row&&plus(i.cost)))}
+function validBackup(x){return x?.schema===4&&Array.isArray(x.lib)&&(x.archives===undefined||Array.isArray(x.archives)&&x.archives.every(v=>v&&typeof v.id==='string'&&typeof v.series==='string'&&Number.isInteger(v.rows)&&v.rows>=0))&&x.lib.every(v=>typeof v.since==='string'&&typeof v.created==='string'&&v.id&&Array.isArray(v.data)&&v.data.every(i=>i.row&&plus(i.cost)))}
 async function cloud(action,series){
  let url=WORKER_URL+'/price4',send=action==='push';
  if(send&&!confirm('上传全部本机 V4 价格到独立云库？仅限同一业务主体已授权的数据。'))return;
@@ -1561,6 +1561,78 @@ async function cloud(action,series){
  if(!send){if(!validBackup(x.data))throw Error('云端数据无效');if(!confirm('用云端版本替换本机价库？将先导出当前副本。'))return;dl('价库切换前.json',snapshot());restore(x.data)}
  rev=x.revision;await persist();await manage(series)
 }
+const PRICE_LIMIT4=1800000;
+function bytes4(x=snapshot()){return new TextEncoder().encode(JSON.stringify(x)).length}
+function capacity4(){
+ let n=bytes4(),pct=(100*n/PRICE_LIMIT4).toFixed(1),color=n>PRICE_LIMIT4?'#bc3030':n>=PRICE_LIMIT4*.8?'#a66b0b':'#16836d';
+ return '<div style="margin:8px 0;padding:8px 10px;border:1px solid #cad5db;border-radius:6px"><b>本机价库（待上传） '+(n/1000000).toFixed(3)+' / 1.800 MB · '+pct+'%</b>　剩余 '+(Math.max(0,PRICE_LIMIT4-n)/1000000).toFixed(3)+' MB<div style="height:7px;background:#e1e7ea;border-radius:4px;overflow:hidden;margin-top:5px"><div style="width:'+Math.min(100,n/PRICE_LIMIT4*100)+'%;height:100%;background:'+color+'"></div></div><small>按实际 JSON UTF-8 字节计算，包含所有系列、现存历史版本及归档索引；不是 D1 总容量，也不表示已同步。</small></div>'
+}
+function laterFull4(target,list=lib,at=day()){
+ if(!target||target.since>at)return null;
+ let same=list.filter(v=>scope(v)===scope(target)&&v.since<=at).sort((a,b)=>a.since.localeCompare(b.since)||a.created.localeCompare(b.created));
+ let idx=same.findIndex(v=>v.id===target.id);
+ if(idx<0)return null;
+ return same.slice(idx+1).find(v=>v.full===true)||null
+}
+function refsForVersion4(target){
+ let quoteRefs=[],quoteIds=new Set();
+ for(let q of quotes||[])for(let i of q.items||[]){
+  let m=i.match;
+  if(m&&typeof m.id==='string'&&m.id.startsWith(target.id+'/')){
+   quoteIds.add(q.quoteNo);quoteRefs.push({quoteNo:q.quoteNo,lineId:i.lineId||'',deleted:!!q.deleted})
+  }
+ }
+ return {quoteRefs,quoteCount:quoteIds.size}
+}
+async function checkRefs4(target){
+ let l=refsForVersion4(target),orders=new Set(),unknown=null,ok=false;
+ try{
+  let res=await fetch(WORKER_URL+'/links4',{headers:auth()});if(!res.ok)throw Error();
+  let j=await res.json();if(!Array.isArray(j.lines)||!Number.isInteger(j.unknown))throw Error();
+  let keys=new Set(l.quoteRefs.map(r=>JSON.stringify([r.quoteNo,r.lineId])));
+  for(let o of j.lines)if(keys.has(JSON.stringify([o.ref?.quoteNo,o.ref?.lineId])))orders.add(o.order);
+  unknown=j.unknown;ok=true
+ }catch{}
+ return {quoteCount:l.quoteCount,quoteLines:l.quoteRefs.length,orders:orders.size,unknown,orderCheck:ok}
+}
+function archiveIndex4(series){
+ let v=archives.filter(x=>x.series===series).slice().reverse();
+ modal('<h3>归档索引 · '+E(series)+'</h3><button id="archiveBack4">返回价库</button><p>已释放在线价格明细。完整价格、核价记录请查归档前下载的 JSON 备份；原报价单的已保存成本与来源未修改。</p>'+table(['供应商 / 范围','原版本','原有效期','明细数','归档时间','本地备份文件'],v.map(x=>[x.vendor+' / '+x.scope,x.file,x.since+' ~ '+(x.until||'未定'),x.rows,x.archivedAt,x.backupFile])));$('archiveBack4').onclick=()=>manage(series).catch(e=>alert(e.message))
+}
+async function archiveVersion4(id,series){
+ await ready();let target=lib.find(v=>v.id===id),next=laterFull4(target);
+ if(!next)return alert('仅可归档已被同供应商、同系列、同范围的后续生效整表替换的版本。有效、仅过期、未来生效和部分替换版本禁止清理。');
+ let info=await checkRefs4(target),backupName='价库归档前_'+day()+'_'+target.id+'.json';
+ let original=null,verified=null,wait=false;
+ modal('<h3>归档并释放旧版明细</h3><p>'+E(target.vendor+' / '+target.scope+' · '+target.file)+'，共 '+target.data.length+' 行。后续整表版本：'+E(next.file)+'（'+E(next.since)+' 生效）。</p><p>本机已载入报价：'+info.quoteCount+' 单 / '+info.quoteLines+' 行引用；'+(info.orderCheck?'可识别未完成订单 '+info.orders+' 单，未关联订单行 '+info.unknown+' 行。':'订单关系查询失败。')+' 已完成订单及部分历史关联仍无法完整核实，因此只允许保留索引的可恢复归档，不允许永久删除。</p><p>先下载全部价库备份，并重新选择同一个文件完成内容校验。归档后请妥善保存备份，不要直接恢复覆盖后续新增数据。</p><button id="archiveExport4">1. 下载归档前全部价库备份</button><p>2. 验证刚下载的备份 <input id="archiveVerify4" type="file" accept=".json"></p><p id="archiveStatus4">未验证</p><button id="archiveCommit4" disabled>3. 确认归档并删除在线明细</button> <button id="archiveCancel4">取消</button>');
+ $('archiveCancel4').onclick=()=>manage(series).catch(e=>alert(e.message));
+ $('archiveExport4').onclick=async()=>{
+  try{await ready();if(!laterFull4(lib.find(v=>v.id===id)))throw Error('价库已变化，请返回刷新');original=JSON.stringify(snapshot());verified=null;$('archiveCommit4').disabled=true;$('archiveStatus4').textContent='已发起下载，请重新选择所保存的文件';dl(backupName,JSON.parse(original))}catch(e){alert(e.message)}
+ };
+ $('archiveVerify4').onchange=async()=>{
+  verified=null;$('archiveCommit4').disabled=true;
+  try{
+   if(!original)throw Error('请先点击下载备份');
+   let f=$('archiveVerify4').files[0];if(!f)throw Error('请选择已保存的备份');
+   let parsed=JSON.parse(await f.text());if(!validBackup(parsed)||JSON.stringify(parsed)!==original)throw Error('备份内容与归档前全部价库不一致');
+   verified=f.name;$('archiveStatus4').textContent='备份内容校验通过：'+verified;$('archiveCommit4').disabled=false;
+  }catch(e){$('archiveStatus4').textContent=e.message}
+ };
+ $('archiveCommit4').onclick=async()=>{
+  if(wait||!verified||!original)return;
+  wait=true;$('archiveCommit4').disabled=true;
+  try{
+   await ready();if(JSON.stringify(snapshot())!==original)throw Error('价库已被更新，请重新打开并备份');
+   let t=lib.find(v=>v.id===id),replacement=laterFull4(t);if(!replacement)throw Error('不再符合安全归档条件');
+   if(!confirm('已验证完整备份。确认清理 '+t.vendor+' / '+t.scope+' 旧版 '+t.data.length+' 条价格明细？保留归档索引，不更改报价和订单金额。')){wait=false;$('archiveCommit4').disabled=false;return}
+   let before=bytes4();
+   archives.push({id:t.id,series:t.series,vendor:t.vendor,scope:t.scope,file:t.file,sheet:t.sheet,since:t.since,until:t.until,tax:t.tax,period:t.period,full:t.full,created:t.created,rows:t.data.length,archivedAt:new Date().toISOString(),backupFile:verified,replacedBy:replacement.id,quoteCount:info.quoteCount,orderCheck:info.orderCheck,orders:info.orders,unknown:info.unknown});
+   lib=lib.filter(v=>v.id!==id);for(let k of Object.keys(audit))if(k.startsWith(id+'/'))delete audit[k];
+   let after=bytes4();await persist();alert('已归档 '+t.data.length+' 行。本机容量约减少 '+((before-after)/1000000).toFixed(3)+' MB；如需云端释放容量，请再手动上传云库。');
+   await manage(series)
+  }catch(e){alert(e.message);wait=false;if($('archiveCommit4'))$('archiveCommit4').disabled=true}
+ };
+}
 function home(){
  modal('<h3>供应商价库</h3><p>请选择要管理价格的产品系列：</p><div style="display:flex;flex-wrap:wrap;gap:10px">'+Object.keys(SERIES_CONFIG).map((series,i)=>'<button class="btn btn-outline" data-price-series="'+i+'">'+E(series)+'</button>').join('')+'</div>');
  $('qBody').querySelectorAll('[data-price-series]').forEach(b=>b.onclick=()=>manage(Object.keys(SERIES_CONFIG)[+b.dataset.priceSeries]).catch(e=>alert(e.message)))
@@ -1568,10 +1640,10 @@ function home(){
 async function manage(series=currentSeries){
  if(!Object.hasOwn(SERIES_CONFIG,series))return home();
  await ready();let v=prices(series).slice().reverse(),a=active(v);
- modal('<h3>价格版本 · '+E(series)+'</h3><button id="changePriceSeries4">切换价库系列</button> 本机 '+lib.length+' 份 · 云端手动同步，未配置时仅本机保存。旧版价库保留在原库，请用标准最终价重新导入。<br><button id="new4">导入标准 Excel</button><button id="compare4">涨价影响</button><button id="back4">备份全部价库</button><button id="up4">上传云库</button><button id="down4">取回云库</button>恢复备份 <input type=file id="restore4" accept=".json"><br>优先供应商（本产品系列）<select id="pref4"><option value="">未指定</option>'+[...new Set(v.map(x=>x.vendor))].map(s=>'<option>'+E(s)+'</option>').join('')+'</select><p>同日生效时以后导入的版本为准。过期后不恢复更早的价格。</p><table><tr><th>版本 / 范围</th><th>来源</th><th>有效期</th><th>当前状态</th><th>操作</th></tr>'+v.map((x,j)=>{
- let g=a.filter(y=>y.v.id===x.id);return '<tr><td>'+E(x.vendor+' · '+x.scope+' / '+(x.full?'整表':'部分')+' #'+(v.length-j))+'</td><td>'+E(x.file+' · '+x.tax)+'</td><td>'+E(x.since+' ~ '+(x.until||'未定'))+'</td><td>'+E(x.since>day()?'未生效':!g.length?'已替代':['有效','待核价','已过期'].map(k=>k+g.filter(y=>y.status===k).length).join(' ')+' 已替代'+(x.data.length-g.length))+'</td><td><button data-d="'+j+'">差异</button><button data-h="'+j+'">明细</button></td></tr>'
+ modal('<h3>价格版本 · '+E(series)+'</h3><button id="changePriceSeries4">切换价库系列</button> 本机 '+lib.length+' 份 · 云端手动同步，未配置时仅本机保存。'+capacity4()+'<button id="archiveIndex4">归档索引（'+archives.filter(x=>x.series===series).length+'）</button> <button id="new4">导入标准 Excel</button><button id="compare4">涨价影响</button><button id="back4">备份全部价库</button><button id="up4">上传云库</button><button id="down4">取回云库</button>恢复备份 <input type=file id="restore4" accept=".json"><br>优先供应商（本产品系列）<select id="pref4"><option value="">未指定</option>'+[...new Set(v.map(x=>x.vendor))].map(s=>'<option>'+E(s)+'</option>').join('')+'</select><p>同日生效时以后导入的版本为准。过期后不恢复更早的价格。仅后续整表替换的旧版可备份归档并释放明细；历史差异可能需查归档备份。</p><table><tr><th>版本 / 范围</th><th>来源</th><th>有效期</th><th>当前状态</th><th>操作</th></tr>'+v.map((x,j)=>{
+ let g=a.filter(y=>y.v.id===x.id);return '<tr><td>'+E(x.vendor+' · '+x.scope+' / '+(x.full?'整表':'部分')+' #'+(v.length-j))+'</td><td>'+E(x.file+' · '+x.tax)+'</td><td>'+E(x.since+' ~ '+(x.until||'未定'))+'</td><td>'+E(x.since>day()?'未生效':!g.length?'已替代':['有效','待核价','已过期'].map(k=>k+g.filter(y=>y.status===k).length).join(' ')+' 已替代'+(x.data.length-g.length))+'</td><td><button data-d="'+j+'">差异</button><button data-h="'+j+'">明细</button>'+(laterFull4(x)?' <button data-archive4="'+j+'">归档/清理</button>':'')+'</td></tr>'
  }).join('')+'</table>');
- $('changePriceSeries4').onclick=home;$('pref4').value=prefs[series]||'';$('pref4').onchange=async()=>{prefs[series]=$('pref4').value;await persist()};
+ $('changePriceSeries4').onclick=home;$('archiveIndex4').onclick=()=>archiveIndex4(series);$('qBody').querySelectorAll('[data-archive4]').forEach(b=>b.onclick=()=>archiveVersion4(v[+b.dataset.archive4].id,series).catch(e=>alert(e.message)));$('pref4').value=prefs[series]||'';$('pref4').onchange=async()=>{prefs[series]=$('pref4').value;await persist()};
  $('new4').onclick=()=>Q.catalog(series);$('compare4').onclick=impact;$('back4').onclick=()=>dl('价格库_'+day()+'.json',snapshot());
  $('up4').onclick=()=>cloud('push',series).catch(e=>alert(e.message));$('down4').onclick=()=>cloud('get',series).catch(e=>alert(e.message));
  $('restore4').onchange=async()=>{try{let x=JSON.parse(await $('restore4').files[0].text());if(!validBackup(x))throw Error('备份无效');if(confirm('替换全部本机价格版本？将先导出当前副本。')){dl('恢复前.json',snapshot());restore(x);rev='';await persist();manage(series)}}catch(e){alert(e.message)}};
