@@ -95,6 +95,7 @@ var XLSX={};function make_xlsx_lib(a){a.version="0.18.5",a.style_version="1.2.0"
             <h1>💰 报价系统 <span>v4.1</span></h1>
             <div class="header-right">
                 <span class="sync-status success" id="syncStatus">⏳ 载入中...</span>
+                <span class="sync-status" id="priceSyncStatus" hidden></span>
                 <button class="btn btn-primary" id="retrySyncBtn" onclick="retrySync()" style="display:none;">🔄 重试同步</button>
                 <button class="btn btn-outline" onclick="openCustomerModal()">👤 客户资料库</button>
                 <button class="btn btn-outline" onclick="backupAllData()">💾 备份全部数据</button>
@@ -462,7 +463,17 @@ el('unlockBtn').onclick=async()=>{
  }catch(e){alert(e.message)}finally{el('unlockBtn').disabled=false}
 };
 function lockScreen(){(parent===window?location.reload():parent.postMessage({type:'lock10'},'https://ivydeng1987.github.io'))}
-function syncText(msg,ok){el('syncStatus').textContent=msg;el('syncStatus').className='sync-status '+(ok?'success':'error');el('retrySyncBtn').style.display=ok?'none':'inline-flex'}
+/* SUNLIT_TESTABLE_START */
+function sunlitSyncMeta(msg,ok,at,revision){
+ return {at:at||new Date().toISOString(),ok:!!ok,msg:String(msg||''),revision:String(revision||'')};
+}
+/* SUNLIT_TESTABLE_END */
+function syncText(msg,ok){
+ const at=new Date().toISOString(),meta=sunlitSyncMeta(msg,ok,at,revision);
+ try{localStorage.setItem('sunlit.quote.sync.meta',JSON.stringify(meta))}catch{}
+ const text=msg+' · '+new Date(at).toLocaleString('zh-CN',{hour12:false});
+ el('syncStatus').textContent=text;el('syncStatus').className='sync-status '+(ok?'success':'error');el('retrySyncBtn').style.display=ok?'none':'inline-flex'
+}
 function downloadPending(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([localStorage.getItem(pendingKey)],{type:'application/json'}));a.download='SUNLIT_pending.json';a.click()}
 function markSyncFailed(){hasPendingSync=true;syncText('本机有未同步修改，请重试',false)}
 let seqQ=0;
@@ -1552,14 +1563,38 @@ function compare(id){
  modal('<h3>'+E(v.series+' · '+v.vendor+' · '+v.scope)+'　'+E(v.since)+'</h3><button id="returnManage4">返回价库</button> '+(archives.some(x=>scope(x)===scope(v)&&x.created<v.created)?'<p>此范围有早期版本已归档，当前差异仅基于保留在价库中的明细；请参考归档备份核对完整历史。</p>':'')+'变化 '+a.length+' 项　<button id="impact4">查看当前受影响报价及订单</button><button id="saveDiff">导出差异</button>'+table(['品名','规格','涂层','原成本','新成本','变化'],a));$('returnManage4').onclick=()=>manage(v.series).catch(e=>alert(e.message));$('impact4').onclick=impact;$('saveDiff').onclick=()=>xls('价格差异',[['品名','规格','涂层','原成本','新成本','变化'],...a])
 }
 function validBackup(x){return x?.schema===4&&Array.isArray(x.lib)&&(x.archives===undefined||Array.isArray(x.archives)&&x.archives.every(v=>v&&typeof v.id==='string'&&typeof v.series==='string'&&Number.isInteger(v.rows)&&v.rows>=0))&&x.lib.every(v=>typeof v.since==='string'&&typeof v.created==='string'&&v.id&&Array.isArray(v.data)&&v.data.every(i=>i.row&&plus(i.cost)))}
+function sunlitPriceStatus(msg,ok,priceRevision=rev){
+ const at=new Date().toISOString(),node=$('priceSyncStatus');
+ if(node){node.hidden=false;node.textContent=msg+' · '+new Date(at).toLocaleString('zh-CN',{hour12:false});node.className='sync-status '+(ok?'success':'error')}
+ try{localStorage.setItem('sunlit.price.sync.meta',JSON.stringify({msg,ok,at,revision:priceRevision||''}))}catch{}
+}
 async function cloud(action,series){
  let url=WORKER_URL+'/price4',send=action==='push';
- if(send&&!confirm('上传全部本机 V4 价格到独立云库？仅限同一业务主体已授权的数据。'))return;
- let res=await fetch(url,{headers:auth(),method:send?'PUT':'GET',body:send?JSON.stringify({revision:rev,data:snapshot()}):undefined});
+ if(send&&!confirm('上传全部本机 V4 价格到独立云库？仅限同一业务主体已授权的数据。'))return false;
+ const submitted=send?JSON.stringify(snapshot()):null;
+ let res=await fetch(url,{headers:auth(),method:send?'PUT':'GET',body:send?JSON.stringify({revision:rev,data:JSON.parse(submitted)}):undefined});
  if(res.status===413)throw Error('当前云库容量限制为 1.8 MB，请先备份本机数据');if(!res.ok)throw Error(res.status===409?'已有不同云端版本，请先备份并核对，不会覆盖':'云端未配置或未连接，保留本机数据');
  let x=await res.json();if(!x.revision)throw Error('云库尚无版本或为离线演示');
- if(!send){if(!validBackup(x.data))throw Error('云端数据无效');if(!confirm('用云端版本替换本机价库？将先导出当前副本。'))return;dl('价库切换前.json',snapshot());restore(x.data)}
- rev=x.revision;await persist();await manage(series)
+ if(send){
+  await sunlitVerifyPriceCloud(x.revision,submitted);
+  if(JSON.stringify(snapshot())!==submitted)throw Error('本机价库在上传期间发生修改，请核对云端及本机版本');
+ }else{
+  if(!validBackup(x.data))throw Error('云端数据无效');
+  if(!confirm('用云端版本替换本机价库？将先导出当前副本。'))return false;
+  dl('价库切换前.json',snapshot());restore(x.data);
+ }
+ rev=x.revision;await persist();
+ sunlitPriceStatus(send?'价格库已上传并回读核验':'价格库已下载并本机保存',true,rev);
+ await manage(series);return true;
+}
+async function sunlitVerifyPriceCloud(expected,submitted){
+ const res=await fetch(WORKER_URL+'/price4',{headers:auth()});
+ if(!res.ok)throw Error('价格库回读失败（HTTP '+res.status+'）');
+ const x=await res.json();
+ if(!x.revision||!validBackup(x.data))throw Error('价格库回读数据无效');
+ if(String(x.revision)!==String(expected))throw Error('价格库回读版本不一致');
+ if(JSON.stringify(x.data)!==submitted)throw Error('价格库回读内容不一致');
+ return true;
 }
 const PRICE_LIMIT4=1800000;
 function bytes4(x=snapshot()){return new TextEncoder().encode(JSON.stringify(x)).length}
@@ -1645,7 +1680,7 @@ async function manage(series=currentSeries){
  }).join('')+'</table>');
  $('changePriceSeries4').onclick=home;$('archiveIndex4').onclick=()=>archiveIndex4(series);$('qBody').querySelectorAll('[data-archive4]').forEach(b=>b.onclick=()=>archiveVersion4(v[+b.dataset.archive4].id,series).catch(e=>alert(e.message)));$('pref4').value=prefs[series]||'';$('pref4').onchange=async()=>{prefs[series]=$('pref4').value;await persist()};
  $('new4').onclick=()=>Q.catalog(series);$('compare4').onclick=impact;$('back4').onclick=()=>dl('价格库_'+day()+'.json',snapshot());
- $('up4').onclick=()=>cloud('push',series).catch(e=>alert(e.message));$('down4').onclick=()=>cloud('get',series).catch(e=>alert(e.message));
+ $('up4').onclick=async()=>{try{if(await cloud('push',series))showToast('价格库已上传并回读核验')}catch(e){sunlitPriceStatus('价格库上传未确认：'+e.message,false);alert(e.message)}};$('down4').onclick=()=>cloud('get',series).catch(e=>{sunlitPriceStatus('价格库下载未确认：'+e.message,false);alert(e.message)});
  $('restore4').onchange=async()=>{try{let x=JSON.parse(await $('restore4').files[0].text());if(!validBackup(x))throw Error('备份无效');if(confirm('替换全部本机价格版本？将先导出当前副本。')){dl('恢复前.json',snapshot());restore(x);rev='';await persist();manage(series)}}catch(e){alert(e.message)}};
  document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>compare(v[b.dataset.d].id));
  document.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{let u=v[b.dataset.h];modal('<h3>'+E(u.vendor+' '+u.scope+' '+u.since)+'</h3>'+table(['品名','规格','材质','硬度','涂层','刃数','单价','核价记录'],u.data.map(i=>[i.name,i.spec,i.material,i.hardness,i.coating,i.flutes,i.cost,(audit[u.id+'/'+i.row]?.log||[]).join(' / ')])))})
